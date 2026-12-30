@@ -1,1714 +1,714 @@
-import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Papa from "papaparse";
 import {
-  Activity,
-  ArrowDownToLine,
-  ArrowRight,
-  BarChart3,
-  Boxes,
-  Braces,
-  Check,
-  ChevronDown,
-  CircleHelp,
+  LayoutDashboard,
   Database,
-  FileSpreadsheet,
+  Calculator,
+  Cpu,
+  Compass,
   GitBranch,
-  GitCompareArrows,
-  Gauge,
-  Layers3,
-  Leaf,
-  LoaderCircle,
-  Menu,
-  Play,
-  Settings2,
-  SlidersHorizontal,
+  CheckCircle2,
   Sparkles,
-  Upload,
-  WandSparkles,
-  X,
+  Scale,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Play,
+  AlertCircle,
+  Zap,
+  Download,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Line,
-  LineChart,
-  ReferenceLine,
-  ResponsiveContainer,
-  Scatter,
-  ScatterChart,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+
+import ControlsPanel from "./components/ControlsPanel";
+import MathLabView from "./components/MathLabView";
+import InternalsView from "./components/InternalsView";
+import DatasetView from "./components/DatasetView";
+import GeometryView from "./components/GeometryView";
+import TreeTrainingView from "./components/TreeTrainingView";
+import EvaluationView from "./components/EvaluationView";
+import ExplainView from "./components/ExplainView";
+import CompareTuneView from "./components/CompareTuneView";
+import DecisionSurface from "./DecisionSurface";
 import "./App.css";
 
-const API_BASE_URL = import.meta.env.PROD
-  ? "https://lightgbm-api-z3g3.onrender.com"
-  : "";
-
-const DecisionSurface = lazy(() => import("./DecisionSurface.jsx"));
-const palette = [
-  "#4285F4",
-  "#FBBC05",
-  "#34A853",
-  "#EA4335",
-];
-const navItems = [
-  { label: "Overview", icon: Gauge, target: "overview" },
-  { label: "Data explorer", icon: Database, target: "data-explorer" },
-  { label: "Training process", icon: Activity, target: "training-process" },
-  {
-    label: "Tree visualization",
-    icon: GitBranch,
-    target: "tree-visualization",
-  },
-  {
-    label: "Feature importance",
-    icon: BarChart3,
-    target: "feature-importance",
-  },
-  { label: "SHAP explanation", icon: Sparkles, target: "shap-explanation" },
-  { label: "3D decision surface", icon: Layers3, target: "decision-surface" },
-  {
-    label: "Model comparison",
-    icon: GitCompareArrows,
-    target: "model-comparison",
-  },
-  {
-    label: "Hyperparameter tuning",
-    icon: SlidersHorizontal,
-    target: "model-comparison",
-  },
-  { label: "Prediction explorer", icon: Sparkles, target: "prediction" },
-];
-
-function createDemoRows() {
-  const classes = [
-    { name: "Setosa", center: [5.0, 3.4, 1.5, 0.25] },
-    { name: "Versicolor", center: [5.9, 2.8, 4.3, 1.3] },
-    { name: "Virginica", center: [6.6, 3.0, 5.5, 2.0] },
-  ];
-  return classes.flatMap(({ name, center }, group) =>
-    Array.from({ length: 50 }, (_, index) => {
-      const wave = Math.sin((index + 1) * (group + 2));
-      const row = {
-        "Sepal Length": Number(
-          (center[0] + wave * 0.44 + (index % 5) * 0.04).toFixed(2),
-        ),
-        "Sepal Width": Number(
-          (center[1] + Math.cos(index * 1.7) * 0.28).toFixed(2),
-        ),
-        "Petal Length": Number(
-          (center[2] + Math.sin(index * 0.82) * 0.55).toFixed(2),
-        ),
-        "Petal Width": Number(
-          (center[3] + Math.cos(index * 0.73) * 0.2).toFixed(2),
-        ),
-        Species: name,
-      };
-      if ((index + group * 7) % 47 === 0) row["Sepal Width"] = null;
-      return row;
-    }),
-  );
-}
-
-function numericColumns(rows, columns) {
-  return columns.filter((column) =>
-    rows.some(
-      (row) => typeof row[column] === "number" && Number.isFinite(row[column]),
-    ),
-  );
-}
-
-function formatNumber(value, digits = 2) {
-  return Number.isFinite(value) ? value.toFixed(digits) : "--";
-}
-
-function getStatistics(rows, column) {
-  const values = rows
-    .map((row) => row[column])
-    .filter((value) => typeof value === "number" && Number.isFinite(value))
-    .sort((a, b) => a - b);
-  if (!values.length) return null;
-  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
-  const variance =
-    values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length;
-  return {
-    mean,
-    median: values[Math.floor(values.length / 2)],
-    spread: Math.sqrt(variance),
-    min: values[0],
-    max: values.at(-1),
-  };
-}
-
-function summarize(rows, columns) {
-  return columns.map((column) => {
-    const values = rows
-      .map((row) => row[column])
-      .filter((value) => value !== null && value !== undefined && value !== "");
-    const missing = rows.length - values.length;
-    const numeric = values.filter(
-      (value) => typeof value === "number" && Number.isFinite(value),
-    );
-    const unique = new Set(values.map(String)).size;
-    return {
-      column,
-      missing,
-      unique,
-      type: numeric.length === values.length ? "Numeric" : "Category",
-      mean: numeric.length
-        ? numeric.reduce((a, b) => a + b, 0) / numeric.length
-        : null,
-    };
-  });
-}
-
-function makeHistogram(rows, column) {
-  const values = rows
-    .map((row) => row[column])
-    .filter((value) => typeof value === "number" && Number.isFinite(value));
-  if (!values.length) return [];
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const width = (max - min) / 8 || 1;
-  return Array.from({ length: 8 }, (_, index) => {
-    const start = min + width * index;
-    const end = index === 7 ? max + Number.EPSILON : start + width;
-    return {
-      range: `${start.toFixed(1)}`,
-      count: values.filter((value) => value >= start && value < end).length,
-    };
-  });
-}
-
-function layoutTree(root) {
-  if (!root) return null;
-  let leafIndex = 0;
-  let maxDepth = 0;
-  let nextId = 0;
-  const nodes = [];
-  const edges = [];
-  const visit = (node, depth) => {
-    maxDepth = Math.max(maxDepth, depth);
-    let left;
-    let right;
-    if (!node.leaf) {
-      left = visit(node.left, depth + 1);
-      right = visit(node.right, depth + 1);
-    }
-    const entry = {
-      ...node,
-      id: nextId++,
-      depth,
-      x: node.leaf ? leafIndex++ * 112 + 56 : (left.x + right.x) / 2,
-      y: depth * 82 + 34,
-    };
-    nodes.push(entry);
-    if (left) edges.push({ from: entry, to: left });
-    if (right) edges.push({ from: entry, to: right });
-    return entry;
-  };
-  visit(root, 0);
-  return {
-    nodes,
-    edges,
-    width: Math.max(leafIndex * 112, 336),
-    height: (maxDepth + 1) * 82 + 34,
-  };
-}
-
-function App() {
-  const [rows, setRows] = useState(createDemoRows);
-  const [columns, setColumns] = useState([
-    "Sepal Length",
-    "Sepal Width",
-    "Petal Length",
-    "Petal Width",
-    "Species",
-  ]);
-  const [fileName, setFileName] = useState("Iris sample");
-  const [activeNav, setActiveNav] = useState("Overview");
-  const [strategy, setStrategy] = useState("mean");
-  const [target, setTarget] = useState("Species");
-  const [xFeature, setXFeature] = useState("Petal Length");
-  const [yFeature, setYFeature] = useState("Petal Width");
-  const [taskType, setTaskType] = useState("Classification");
-  const [modelVariant, setModelVariant] = useState("balanced");
-  const [model, setModel] = useState(null);
-  const [comparison, setComparison] = useState(null);
-  const [training, setTraining] = useState(false);
-  const [studyMode, setStudyMode] = useState("");
-  const [notice, setNotice] = useState("");
-  const [showSettings, setShowSettings] = useState(false);
-  const [mobileNav, setMobileNav] = useState(false);
-  const [sampleIndex, setSampleIndex] = useState(0);
-  const uploadRef = useRef(null);
-
-  const stats = useMemo(() => summarize(rows, columns), [rows, columns]);
-  const numeric = useMemo(
-    () =>
-      numericColumns(
-        rows,
-        columns.filter((column) => column !== target),
-      ),
-    [rows, columns, target],
-  );
-  const labels = useMemo(
-    () => [
-      ...new Set(
-        rows
-          .map((row) => row[target])
-          .filter(
-            (value) => value !== null && value !== undefined && value !== "",
-          ),
-      ),
-    ],
-    [rows, target],
-  );
-  const classCounts = useMemo(() => {
-    if (taskType === "Regression") {
-      const values = rows
-        .map((row) => row[target])
-        .filter((value) => typeof value === "number" && Number.isFinite(value));
-      if (values.length) {
-        const min = Math.min(...values);
-        const max = Math.max(...values);
-        const binWidth = (max - min) / 5 || 1;
-        return Array.from({ length: 5 }, (_, index) => {
-          const start = min + index * binWidth;
-          const end = index === 4 ? max : start + binWidth;
-          return {
-            name: `${start.toFixed(1)} - ${end.toFixed(1)}`,
-            count: values.filter(
-              (value) =>
-                value >= start && (index === 4 ? value <= end : value < end),
-            ).length,
-          };
-        });
-      }
-    }
-    return labels.map((label) => ({
-      name: String(label),
-      count: rows.filter((row) => row[target] === label).length,
-    }));
-  }, [labels, rows, target, taskType]);
-  const scatterGroups =
-    taskType === "Regression"
-      ? [{ name: "Samples", count: rows.length }]
-      : classCounts;
-  const selectedX = numeric.includes(xFeature) ? xFeature : numeric[0];
-  const selectedY = numeric.includes(yFeature)
-    ? yFeature
-    : numeric[1] || numeric[0];
-  const missingTotal = stats.reduce((sum, column) => sum + column.missing, 0);
-  const featureStats = numeric
-    .map((column) => ({ column, ...getStatistics(rows, column) }))
-    .filter((item) => item.mean !== null);
-  const featureImportance = model?.feature_importance?.length
-    ? model.feature_importance
-    : featureStats
-        .map(({ column, spread }) => ({ feature: column, value: spread }))
-        .sort((a, b) => b.value - a.value);
-  const maxImportance = Math.max(
-    ...featureImportance.map((item) => item.value || 0),
-    1,
-  );
-  const currentRow = rows.length ? rows[sampleIndex % rows.length] : {};
-  const currentPrediction = model?.predictions?.find(
-    (prediction) => prediction.row_index === sampleIndex,
-  );
-  const currentShap = model?.shap_samples?.find(
-    (sample) => sample.row_index === sampleIndex,
-  );
-  const treeLayout = useMemo(() => layoutTree(model?.tree), [model]);
-  const surfacePoints = useMemo(() => {
-    if (!model?.surface) return [];
-    return rows
-      .filter(
-        (row) =>
-          Number.isFinite(row[model.surface.x_feature]) &&
-          Number.isFinite(row[model.surface.y_feature]),
-      )
-      .slice(0, 400)
-      .map((row) => ({
-        x: row[model.surface.x_feature],
-        y: row[model.surface.y_feature],
-        label: String(row[target]),
-      }));
-  }, [model, rows, target]);
-
-  function handleFile(file) {
-    if (!file) return;
-    if (!file.name.toLowerCase().endsWith(".csv")) {
-      setNotice("Choose a .csv file to explore.");
-      return;
-    }
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: "greedy",
-      dynamicTyping: true,
-      transformHeader: (header) => header.trim(),
-      complete: ({ data, meta, errors }) => {
-        const nextColumns = meta.fields?.filter(Boolean) || [];
-        if (errors.length || !nextColumns.length || !data.length) {
-          setNotice(
-            errors[0]?.message ||
-              "This CSV has no readable rows or column headers.",
-          );
-          return;
-        }
-        const cleanedRows = data.map((source) =>
-          Object.fromEntries(
-            nextColumns.map((column) => {
-              const value = source[column];
-              const isEmpty =
-                value === "" ||
-                value === null ||
-                value === undefined ||
-                (typeof value === "string" &&
-                  ["null", "na", "n/a", "nan"].includes(
-                    value.trim().toLowerCase(),
-                  ));
-              return [column, isEmpty ? null : value];
-            }),
-          ),
-        );
-        setRows(cleanedRows);
-        setColumns(nextColumns);
-        setTarget(nextColumns.at(-1));
-        setXFeature("");
-        setYFeature("");
-        setFileName(file.name);
-        setModel(null);
-        setComparison(null);
-        setSampleIndex(0);
-        setNotice(
-          `${cleanedRows.length.toLocaleString()} rows loaded from ${file.name}.`,
-        );
-      },
-    });
-  }
-
-  function applyImputation() {
-    if (!missingTotal) {
-      setNotice("No missing values found in this dataset.");
-      return;
-    }
-    const filledRows = rows.map((row) => ({ ...row }));
-    columns.forEach((column) => {
-      const missingIndexes = filledRows
-        .map((row, index) =>
-          row[column] === null ||
-          row[column] === undefined ||
-          row[column] === ""
-            ? index
-            : -1,
-        )
-        .filter((index) => index >= 0);
-      if (!missingIndexes.length) return;
-      const values = filledRows
-        .map((row) => row[column])
-        .filter(
-          (value) => value !== null && value !== undefined && value !== "",
-        );
-      const isNumeric =
-        values.length > 0 &&
-        values.every(
-          (value) => typeof value === "number" && Number.isFinite(value),
-        );
-      let fillValue;
-      if (strategy === "mean" && isNumeric)
-        fillValue =
-          values.reduce((sum, value) => sum + value, 0) / values.length;
-      else if (strategy === "median" && isNumeric) {
-        const sorted = [...values].sort((a, b) => a - b);
-        const middle = Math.floor(sorted.length / 2);
-        fillValue =
-          sorted.length % 2
-            ? sorted[middle]
-            : (sorted[middle - 1] + sorted[middle]) / 2;
-      } else {
-        const frequencies = new Map();
-        values.forEach((value) =>
-          frequencies.set(value, (frequencies.get(value) || 0) + 1),
-        );
-        fillValue =
-          [...frequencies.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ??
-          null;
-      }
-      missingIndexes.forEach((index) => {
-        filledRows[index][column] = fillValue;
-      });
-    });
-    setRows(filledRows);
-    setModel(null);
-    setComparison(null);
-    setNotice(`Missing values filled using ${strategy}.`);
-  }
-
-  function downloadCleanCsv() {
-    const csv = Papa.unparse({
-      fields: columns,
-      data: rows.map((row) => columns.map((column) => row[column] ?? "")),
-    });
-    const link = document.createElement("a");
-    const downloadUrl = URL.createObjectURL(
-      new Blob([csv], { type: "text/csv;charset=utf-8" }),
-    );
-    link.href = downloadUrl;
-    link.download = `${fileName.replace(/\.csv$/i, "")}-clean.csv`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
-  }
-
-  async function trainModel() {
-    if (!rows.length || !numeric.length) {
-      setNotice(
-        "Upload a dataset with at least one numeric feature before training.",
-      );
-      return;
-    }
-    setTraining(true);
-    setNotice("Training LightGBM with the local API...");
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/train`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          rows,
-          target,
-          features: numeric,
-          task_type: taskType.toLowerCase(),
-          surface_features: [selectedX, selectedY],
-          model_variant: modelVariant,
-        }),
-      });
-      const result = await response.json();
-      if (!response.ok)
-        throw new Error(result.detail || "Training request failed.");
-      setModel(result);
-      setNotice(
-        "Model trained successfully. Metrics reflect the held-out test split.",
-      );
-    } catch (error) {
-      setNotice(
-        error.message.includes("fetch") || error.message.includes("Failed")
-          ? "Training API is offline. Start the Python API to fit a real LightGBM model."
-          : error.message,
-      );
-    } finally {
-      setTraining(false);
-    }
-  }
-
-  async function runModelStudy(study) {
-    if (!rows.length || !numeric.length) {
-      setNotice(
-        "Upload data with numeric features before comparing or tuning models.",
-      );
-      return;
-    }
-    setStudyMode(study);
-    setNotice(
-      study === "tune"
-        ? "Evaluating LightGBM parameter presets..."
-        : "Comparing LightGBM model presets...",
-    );
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/${study}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          rows,
-          target,
-          features: numeric,
-          task_type: taskType.toLowerCase(),
-        }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.detail || "Model study failed.");
-      setComparison(result);
-      setNotice(
-        `${study === "tune" ? "Parameter search" : "Model comparison"} complete. Best preset: ${result.best_model}.`,
-      );
-    } catch (error) {
-      setNotice(
-        error.message.includes("fetch") || error.message.includes("Failed")
-          ? "Training API is offline. Start the Python API to compare model presets."
-          : error.message,
-      );
-    } finally {
-      setStudyMode("");
-    }
-  }
-
-  function jumpTo(item) {
-    setActiveNav(item.label);
-    setMobileNav(false);
-    document
-      .getElementById(item.target)
-      ?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
-  return (
-    <div className="app-shell">
-      <aside className={`sidebar ${mobileNav ? "sidebar-open" : ""}`}>
-        <a
-          className="brand"
-          href="#overview"
-          onClick={() => setActiveNav("Overview")}
-        >
-          <span className="brand-mark">
-            <Leaf size={21} strokeWidth={2.2} />
-          </span>
-          <span>
-            LightGBM <b>Viz</b>
-          </span>
-        </a>
-        <button
-          className="icon-button sidebar-close"
-          aria-label="Close navigation"
-          onClick={() => setMobileNav(false)}
-        >
-          <X size={17} />
-        </button>
-        <div className="workspace-tag">
-          <span className="online-dot" /> MODEL WORKSPACE
-        </div>
-        <nav className="side-nav" aria-label="Dashboard sections">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                className={`nav-link ${activeNav === item.label ? "active" : ""}`}
-                key={item.label}
-                onClick={() => jumpTo(item)}
-              >
-                <Icon size={16} strokeWidth={1.9} />
-                <span>{item.label}</span>
-                {activeNav === item.label && (
-                  <span className="nav-active-dot" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="side-note">
-            <span className="note-icon">
-              <Braces size={15} />
-            </span>
-            <div>
-              <strong>LightGBM engine</strong>
-              <small>Gradient boosting · leaf-wise</small>
-            </div>
-          </div>
-          <button
-            className="nav-link settings-link"
-            onClick={() => setShowSettings((value) => !value)}
-          >
-            <Settings2 size={16} />
-            <span>Settings</span>
-          </button>
-          <div className="sidebar-version">
-            LOCAL WORKSPACE <span>v1.0</span>
-          </div>
-        </div>
-      </aside>
-
-      <main className="main-content" id="overview">
-        <header className="topbar">
-          <button
-            className="icon-button mobile-menu"
-            aria-label="Toggle navigation"
-            onClick={() => setMobileNav((value) => !value)}
-          >
-            <Menu size={18} />
-          </button>
-          <div className="heading-block">
-            <div className="eyebrow">
-              <span className="online-dot" /> MODEL LAB{" "}
-              <span className="eyebrow-divider">/</span> OVERVIEW
-            </div>
-            <h1>
-              LightGBM <span>Visualization</span>
-            </h1>
-            <p>Explore how gradient boosting learns, one leaf at a time.</p>
-          </div>
-          <div className="header-actions">
-            <label className="select-wrap dataset-picker">
-              <FileSpreadsheet size={15} />
-              <select
-                aria-label="Dataset"
-                value={fileName}
-                onChange={(event) =>
-                  event.target.value === "Iris sample" &&
-                  (setRows(createDemoRows()),
-                  setColumns([
-                    "Sepal Length",
-                    "Sepal Width",
-                    "Petal Length",
-                    "Petal Width",
-                    "Species",
-                  ]),
-                  setTarget("Species"),
-                  setTaskType("Classification"),
-                  setFileName("Iris sample"),
-                  setModel(null))
-                }
-              >
-                <option value="Iris sample">Iris sample</option>
-                <option value={fileName}>{fileName}</option>
-              </select>
-              <ChevronDown size={14} />
-            </label>
-            <label className="select-wrap task-picker">
-              <select
-                aria-label="Task type"
-                value={taskType}
-                onChange={(event) => {
-                  setTaskType(event.target.value);
-                  setModel(null);
-                  setComparison(null);
-                }}
-              >
-                <option>Classification</option>
-                <option>Regression</option>
-              </select>
-              <ChevronDown size={14} />
-            </label>
-            <button
-              className="icon-button settings-button"
-              aria-label="Training settings"
-              title="Training settings"
-              onClick={() => setShowSettings((value) => !value)}
-            >
-              <Settings2 size={18} />
-            </button>
-            <button
-              className="button-primary train-button"
-              onClick={trainModel}
-              disabled={training}
-            >
-              <span className="train-icon">
-                {training ? (
-                  <LoaderCircle size={15} className="spin" />
-                ) : (
-                  <Play size={15} fill="currentColor" />
-                )}
-              </span>
-              {training ? "Training..." : "Train model"}
-            </button>
-          </div>
-        </header>
-
-        {showSettings && (
-          <section className="settings-panel" aria-label="Training settings">
-            <div>
-              <strong>Training configuration</strong>
-              <span>Reproducible 80/20 split · preset defaults</span>
-            </div>
-            <label className="compact-select">
-              <span>PRESET</span>
-              <select
-                aria-label="Model preset"
-                value={modelVariant}
-                onChange={(event) => {
-                  setModelVariant(event.target.value);
-                  setModel(null);
-                }}
-              >
-                <option value="balanced">Balanced</option>
-                <option value="shallow">Shallow</option>
-                <option value="deep">Deep</option>
-                <option value="regularized">Regularized</option>
-              </select>
-              <ChevronDown size={13} />
-            </label>
-            <button
-              className="icon-button"
-              aria-label="Close settings"
-              onClick={() => setShowSettings(false)}
-            >
-              <X size={16} />
-            </button>
-          </section>
-        )}
-        {notice && (
-          <div className="notice-bar" role="status">
-            <span>
-              <Check size={15} />
-              {notice}
-            </span>
-            <button aria-label="Dismiss message" onClick={() => setNotice("")}>
-              <X size={15} />
-            </button>
-          </div>
-        )}
-
-        <section className="metric-grid" aria-label="Model summary">
-          <Metric
-            icon={Gauge}
-            color="green"
-            label={taskType === "Classification" ? "Test accuracy" : "Test R²"}
-            value={
-              model
-                ? taskType === "Classification"
-                  ? `${(model.accuracy * 100).toFixed(1)}%`
-                  : formatNumber(model.r2, 3)
-                : "--"
-            }
-            detail={model ? "Held-out split" : "Train to calculate"}
-          />
-          <Metric
-            icon={Activity}
-            color="pink"
-            label={taskType === "Classification" ? "Log loss" : "RMSE"}
-            value={
-              model
-                ? formatNumber(
-                    taskType === "Classification" ? model.log_loss : model.rmse,
-                    3,
-                  )
-                : "--"
-            }
-            detail={model ? "Lower is better" : "No model trained"}
-          />
-          <Metric
-            icon={GitBranch}
-            color="amber"
-            label="Trees"
-            value={model?.trees?.toLocaleString() || "--"}
-            detail={model ? "Boosting rounds" : "100 estimators"}
-          />
-          <Metric
-            icon={Gauge}
-            color="blue"
-            label="Training time"
-            value={
-              model?.training_time
-                ? `${formatNumber(model.training_time, 2)}s`
-                : "--"
-            }
-            detail="Local LightGBM"
-          />
-        </section>
-
-        <section className="panel data-panel" id="data-explorer">
-          <div className="panel-heading">
-            <div>
-              <div className="section-kicker">DATASET / {fileName}</div>
-              <h2>
-                Data explorer{" "}
-                <span className="count-chip">
-                  {rows.length.toLocaleString()} rows
-                </span>
-              </h2>
-              <p>
-                Inspect columns, missing values, and prepare a clean training
-                set.
-              </p>
-            </div>
-            <div className="panel-actions">
-              <button
-                className="button-secondary"
-                onClick={() => uploadRef.current?.click()}
-              >
-                <Upload size={15} />
-                Upload CSV
-              </button>
-              <button
-                className="icon-button subtle-button"
-                aria-label="Download cleaned CSV"
-                title="Download cleaned CSV"
-                onClick={downloadCleanCsv}
-              >
-                <ArrowDownToLine size={17} />
-              </button>
-              <input
-                ref={uploadRef}
-                type="file"
-                accept=".csv,text/csv"
-                hidden
-                onChange={(event) => handleFile(event.target.files?.[0])}
-              />
-            </div>
-          </div>
-          <div className="data-summary-row">
-            <div className="summary-stat">
-              <span>FEATURES</span>
-              <strong>{columns.length}</strong>
-            </div>
-            <div className="summary-stat">
-              <span>MISSING VALUES</span>
-              <strong className={missingTotal ? "warning-value" : ""}>
-                {missingTotal}
-              </strong>
-            </div>
-            <div className="summary-stat">
-              <span>TARGET</span>
-              <label className="compact-select">
-                <select
-                  aria-label="Target column"
-                  value={target}
-                  onChange={(event) => {
-                    setTarget(event.target.value);
-                    setModel(null);
-                  }}
-                >
-                  {columns.map((column) => (
-                    <option key={column}>{column}</option>
-                  ))}
-                </select>
-                <ChevronDown size={13} />
-              </label>
-            </div>
-            <div className="impute-control">
-              <span>FILL MISSING WITH</span>
-              <label className="compact-select">
-                <select
-                  aria-label="Missing value strategy"
-                  value={strategy}
-                  onChange={(event) => setStrategy(event.target.value)}
-                >
-                  <option value="mean">Mean</option>
-                  <option value="median">Median</option>
-                  <option value="mode">Mode</option>
-                </select>
-                <ChevronDown size={13} />
-              </label>
-              <button
-                className="button-secondary apply-button"
-                onClick={applyImputation}
-                disabled={!missingTotal}
-              >
-                <WandSparkles size={14} />
-                Apply
-              </button>
-            </div>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Column</th>
-                  <th>Type</th>
-                  <th>Missing</th>
-                  <th>Unique</th>
-                  <th>Mean / example</th>
-                  <th>Quality</th>
-                </tr>
-              </thead>
-              <tbody>
-                {stats.map((column) => (
-                  <tr key={column.column}>
-                    <td>
-                      <span className="column-dot" />
-                      {column.column}
-                      {column.column === target && (
-                        <span className="target-tag">TARGET</span>
-                      )}
-                    </td>
-                    <td>
-                      <span
-                        className={`type-pill ${column.type === "Numeric" ? "numeric-pill" : ""}`}
-                      >
-                        {column.type}
-                      </span>
-                    </td>
-                    <td>
-                      {column.missing ? (
-                        <span className="missing-count">
-                          {column.missing}{" "}
-                          <i>
-                            {((column.missing / rows.length) * 100).toFixed(1)}%
-                          </i>
-                        </span>
-                      ) : (
-                        <span className="ok-text">0</span>
-                      )}
-                    </td>
-                    <td>{column.unique}</td>
-                    <td>
-                      {column.mean == null
-                        ? (rows.find((row) => row[column.column] != null)?.[
-                            column.column
-                          ] ?? "--")
-                        : formatNumber(column.mean, 2)}
-                    </td>
-                    <td>
-                      <span
-                        className={`quality-bar ${column.missing ? "has-missing" : ""}`}
-                      >
-                        <i
-                          style={{
-                            width: `${Math.max(8, 100 - (column.missing / Math.max(rows.length, 1)) * 100)}%`,
-                          }}
-                        />
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <div className="chart-grid primary-charts">
-          <section className="panel chart-panel" id="training-process">
-            <ChartTitle
-              icon={Activity}
-              title="Training process"
-              subtitle={
-                model
-                  ? "Held-out loss by boosting round"
-                  : "Live model curves appear after training"
-              }
-            />
-            <div className="chart-legend">
-              <span>
-                <i className="legend-dot green-dot" />
-                Training
-              </span>
-              <span>
-                <i className="legend-dot pink-dot" />
-                Validation
-              </span>
-            </div>
-            <div className="chart-area">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                  data={model?.history || []}
-                  margin={{ top: 12, right: 10, bottom: 3, left: -15 }}
-                >
-                  <CartesianGrid stroke="#292929" vertical={false} />
-                  <XAxis
-                    dataKey="iteration"
-                    tick={{ fill: "#a3a3a3", fontSize: 10 }}
-                    axisLine={{ stroke: "#444444" }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: "#a3a3a3", fontSize: 10 }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip contentStyle={tooltipStyle} />
-                  <Line
-                    type="monotone"
-                    dataKey="train"
-                    stroke="#34A853"
-                    strokeWidth={2}
-                    dot={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="valid"
-                    stroke="#EA4335"
-                    strokeWidth={2}
-                    dot={false}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-              {!model && (
-                <div className="chart-empty">
-                  <span className="empty-pulse">
-                    <Activity size={17} />
-                  </span>
-                  Awaiting a trained model
-                </div>
-              )}
-            </div>
-            <div className="chart-foot">
-              <span>BOOSTING ROUND</span>
-              <span>{model ? `${model.trees} rounds` : "Not started"}</span>
-            </div>
-          </section>
-          <section className="panel chart-panel boundary-panel">
-            <ChartTitle
-              icon={Layers3}
-              title="Feature space"
-              subtitle={
-                taskType === "Regression"
-                  ? "Explore numeric samples across features"
-                  : "Explore the selected features by target class"
-              }
-            />
-            <div className="feature-selectors">
-              <label className="compact-select">
-                <select
-                  aria-label="Horizontal feature"
-                  value={selectedX || ""}
-                  onChange={(event) => setXFeature(event.target.value)}
-                >
-                  {numeric.map((column) => (
-                    <option key={column}>{column}</option>
-                  ))}
-                </select>
-                <ChevronDown size={12} />
-              </label>
-              <ArrowRight size={13} />
-              <label className="compact-select">
-                <select
-                  aria-label="Vertical feature"
-                  value={selectedY || ""}
-                  onChange={(event) => setYFeature(event.target.value)}
-                >
-                  {numeric.map((column) => (
-                    <option key={column}>{column}</option>
-                  ))}
-                </select>
-                <ChevronDown size={12} />
-              </label>
-            </div>
-            <div className="chart-area scatter-area">
-              <ResponsiveContainer width="100%" height="100%">
-                <ScatterChart
-                  margin={{ top: 10, right: 10, bottom: 10, left: -12 }}
-                >
-                  <CartesianGrid stroke="#292929" />
-                  <XAxis
-                    type="number"
-                    dataKey={selectedX}
-                    name={selectedX}
-                    tick={{ fill: "#a3a3a3", fontSize: 9 }}
-                    axisLine={{ stroke: "#444444" }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    type="number"
-                    dataKey={selectedY}
-                    name={selectedY}
-                    tick={{ fill: "#a3a3a3", fontSize: 9 }}
-                    axisLine={{ stroke: "#444444" }}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    cursor={{ strokeDasharray: "3 3" }}
-                    contentStyle={tooltipStyle}
-                  />
-                  <ReferenceLine
-                    x={getStatistics(rows, selectedX)?.mean}
-                    stroke="#707070"
-                    strokeDasharray="4 4"
-                  />
-                  <ReferenceLine
-                    y={getStatistics(rows, selectedY)?.mean}
-                    stroke="#707070"
-                    strokeDasharray="4 4"
-                  />
-                  {scatterGroups.map((group, index) => (
-                    <Scatter
-                      key={group.name}
-                      name={group.name}
-                      data={rows.filter(
-                        (row) =>
-                          (taskType === "Regression" ||
-                            String(row[target]) === group.name) &&
-                          Number.isFinite(row[selectedX]) &&
-                          Number.isFinite(row[selectedY]),
-                      )}
-                      fill={palette[index % palette.length]}
-                      fillOpacity={0.78}
-                    />
-                  ))}
-                </ScatterChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="legend-row">
-              {scatterGroups.slice(0, 4).map((group, index) => (
-                <span key={group.name}>
-                  <i style={{ background: palette[index % palette.length] }} />
-                  {group.name}
-                </span>
-              ))}
-            </div>
-          </section>
-          <section className="panel chart-panel distribution-panel">
-            <ChartTitle
-              icon={BarChart3}
-              title="Feature distribution"
-              subtitle={
-                selectedX
-                  ? `Frequency across ${selectedX}`
-                  : "Upload numeric columns to chart"
-              }
-            />
-            <div className="chart-area">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={makeHistogram(rows, selectedX)}
-                  margin={{ top: 18, right: 5, bottom: 0, left: -22 }}
-                >
-                  <CartesianGrid stroke="#292929" vertical={false} />
-                  <XAxis
-                    dataKey="range"
-                    tick={{ fill: "#a3a3a3", fontSize: 9 }}
-                    axisLine={{ stroke: "#444444" }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: "#a3a3a3", fontSize: 9 }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip contentStyle={tooltipStyle} />
-                  <Bar
-                    dataKey="count"
-                    fill="#FBBC05"
-                    radius={[3, 3, 0, 0]}
-                    maxBarSize={28}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="chart-foot">
-              <span>ROWS IN RANGE</span>
-              <span>{rows.length.toLocaleString()} observations</span>
-            </div>
-          </section>
-        </div>
-
-        <div className="chart-grid lower-charts">
-          <section className="panel feature-panel" id="feature-importance">
-            <ChartTitle
-              icon={BarChart3}
-              title={model ? "Feature importance" : "Feature spread"}
-              subtitle={
-                model
-                  ? "Gain from the trained LightGBM model"
-                  : "Relative variance · train for gain importance"
-              }
-            />
-            <div className="importance-list">
-              {featureImportance.slice(0, 6).map((feature, index) => (
-                <div className="importance-row" key={feature.feature}>
-                  <span className="importance-label">{feature.feature}</span>
-                  <span className="importance-track">
-                    <i
-                      style={{
-                        width: `${(feature.value / maxImportance) * 100}%`,
-                        background: palette[index % palette.length],
-                      }}
-                    />
-                  </span>
-                  <b>
-                    {model
-                      ? formatNumber(feature.value, 2)
-                      : formatNumber(feature.value, 2)}
-                  </b>
-                </div>
-              ))}
-            </div>
-            <div className="chart-foot">
-              <span>{model ? "LIGHTGBM GAIN" : "STANDARD DEVIATION"}</span>
-              <span>{featureImportance.length} numeric features</span>
-            </div>
-          </section>
-          <section className="panel class-panel">
-            <ChartTitle
-              icon={Boxes}
-              title={
-                taskType === "Regression"
-                  ? "Target range"
-                  : "Target distribution"
-              }
-              subtitle={`${taskType === "Regression" ? "Value distribution" : "Class balance"} · ${target}`}
-            />
-            <div className="class-list">
-              {classCounts.slice(0, 6).map((item, index) => (
-                <div className="class-row" key={item.name}>
-                  <span className="class-label">
-                    <i
-                      style={{ background: palette[index % palette.length] }}
-                    />
-                    {item.name}
-                  </span>
-                  <span className="class-track">
-                    <i
-                      style={{
-                        width: `${(item.count / Math.max(rows.length, 1)) * 100}%`,
-                        background: palette[index % palette.length],
-                      }}
-                    />
-                  </span>
-                  <b>{item.count}</b>
-                </div>
-              ))}
-            </div>
-            <div className="class-total">
-              <span>TOTAL SAMPLES</span>
-              <strong>{rows.length.toLocaleString()}</strong>
-            </div>
-          </section>
-          <section className="panel prediction-panel" id="prediction">
-            <div className="prediction-heading">
-              <ChartTitle
-                icon={Sparkles}
-                title="Row inspector"
-                subtitle="Review a record from the active dataset"
-              />
-              <div className="row-stepper">
-                <button
-                  aria-label="Previous row"
-                  onClick={() =>
-                    setSampleIndex(
-                      (index) => (index - 1 + rows.length) % rows.length,
-                    )
-                  }
-                >
-                  ‹
-                </button>
-                <span>
-                  {sampleIndex + 1}
-                  <i> / {rows.length}</i>
-                </span>
-                <button
-                  aria-label="Next row"
-                  onClick={() =>
-                    setSampleIndex((index) => (index + 1) % rows.length)
-                  }
-                >
-                  ›
-                </button>
-              </div>
-            </div>
-            <div className="prediction-values">
-              {columns.slice(0, 4).map((column) => (
-                <div key={column}>
-                  <span>{column}</span>
-                  <b>
-                    {currentRow[column] ?? (
-                      <i className="null-value">missing</i>
-                    )}
-                  </b>
-                </div>
-              ))}
-            </div>
-            <div className="prediction-result">
-              <div>
-                <span>ACTUAL TARGET</span>
-                <strong>{currentRow[target] ?? "Not set"}</strong>
-              </div>
-              <div>
-                <span>
-                  {taskType === "Classification"
-                    ? "PREDICTED CLASS"
-                    : "PREDICTED VALUE"}
-                </span>
-                <strong>
-                  {currentPrediction
-                    ? taskType === "Classification"
-                      ? currentPrediction.prediction
-                      : formatNumber(currentPrediction.prediction, 3)
-                    : model
-                      ? "Unavailable"
-                      : "Train model"}
-                </strong>
-                {taskType === "Classification" && currentPrediction && (
-                  <small>
-                    {(currentPrediction.confidence * 100).toFixed(1)}%
-                    confidence
-                  </small>
-                )}
-              </div>
-            </div>
-          </section>
-        </div>
-
-        <section className="bottom-strip" id="tree-growth">
-          <div className="bottom-title">
-            <span className="tree-icon">
-              <GitBranch size={18} />
-            </span>
-            <div>
-              <strong>Leaf-wise growth</strong>
-              <span>
-                LightGBM expands the leaf with maximum gain at each step.
-              </span>
-            </div>
-          </div>
-          <div className="growth-steps">
-            <div>
-              <i className="step-node green-node" />
-              <span>Find best split</span>
-            </div>
-            <ArrowRight size={14} />
-            <div>
-              <i className="step-node amber-node" />
-              <span>Choose max gain</span>
-            </div>
-            <ArrowRight size={14} />
-            <div>
-              <i className="step-node pink-node" />
-              <span>Grow one leaf</span>
-            </div>
-            <ArrowRight size={14} />
-            <div>
-              <i className="step-node blue-node" />
-              <span>Repeat until done</span>
-            </div>
-          </div>
-          <button
-            className="learn-button"
-            onClick={() =>
-              setNotice(
-                "LightGBM grows leaf-wise, choosing the leaf with the largest loss reduction at each iteration.",
-              )
-            }
-          >
-            <CircleHelp size={15} />
-            How it works
-          </button>
-        </section>
-        <AnalysisPanels
-          model={model}
-          treeLayout={treeLayout}
-          currentShap={currentShap}
-          sampleIndex={sampleIndex}
-          taskType={taskType}
-          comparison={comparison}
-          studyMode={studyMode}
-          runModelStudy={runModelStudy}
-          surfacePoints={surfacePoints}
-        />
-        <footer className="page-footer">
-          <span>
-            <span className="online-dot" /> DATA STAYS IN YOUR BROWSER
-          </span>
-          <span>
-            LIGHTGBM VIZ <i>·</i> LOCAL ANALYSIS
-          </span>
-        </footer>
-      </main>
-    </div>
-  );
-}
-
-const tooltipStyle = {
-  background: "#111111",
-  border: "1px solid #303030",
-  borderRadius: 6,
-  color: "#f5f5f5",
-  fontSize: 11,
+const DEFAULT_PARAMS = {
+  boosting_mode: "gbdt",
+  n_estimators: 100,
+  learning_rate: 0.08,
+  num_leaves: 15,
+  max_depth: -1,
+  min_data_in_leaf: 10,
+  min_sum_hessian_in_leaf: 0.001,
+  min_gain_to_split: 0.0,
+  lambda_l1: 0.0,
+  lambda_l2: 0.0,
+  feature_fraction: 1.0,
+  bagging_fraction: 1.0,
+  bagging_freq: 0,
+  top_rate: 0.2,
+  other_rate: 0.1,
+  max_bin: 255,
+  drop_rate: 0.1,
+  skip_drop: 0.5,
+  early_stopping_rounds: 0,
+  objective: "auto",
+  seed: 42,
+  train_ratio: 0.65,
+  valid_ratio: 0.15,
 };
 
-function Metric({ icon: Icon, color, label, value, detail }) {
-  return (
-    <div className="metric-card">
-      <span className={`metric-icon ${color}`}>
-        <Icon size={18} />
-      </span>
-      <div className="metric-copy">
-        <span>{label}</span>
-        <strong>{value}</strong>
-      </div>
-      <span className="metric-detail">{detail}</span>
-    </div>
+const TABS = [
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "dataset", label: "Dataset", icon: Database },
+  { id: "math", label: "Mathematics", icon: Calculator },
+  { id: "internals", label: "Internals", icon: Cpu },
+  { id: "geometry", label: "1D / 2D / 3D", icon: Compass },
+  { id: "trees", label: "Trees & Training", icon: GitBranch },
+  { id: "evaluation", label: "Evaluation", icon: CheckCircle2 },
+  { id: "explain", label: "Explainability", icon: Sparkles },
+  { id: "compare", label: "Compare & Tune", icon: Scale },
+];
+
+export default function App() {
+  const [apiStatus, setApiStatus] = useState({ online: false, version: "" });
+  const [datasets, setDatasets] = useState([]);
+  const [activeDatasetId, setActiveDatasetId] = useState("customer_churn_medium");
+  const [datasetName, setDatasetName] = useState("Customer Churn (Medium)");
+  const [imputeNotice, setImputeNotice] = useState("");
+
+  const [rows, setRows] = useState([]);
+  const [columns, setColumns] = useState([]);
+  const [numericColumns, setNumericColumns] = useState([]);
+  const [target, setTarget] = useState("species");
+  const [groupColumn, setGroupColumn] = useState(null);
+  const [taskType, setTaskType] = useState("classification");
+  const [surfaceFeatures, setSurfaceFeatures] = useState([]);
+
+  const [params, setParams] = useState(DEFAULT_PARAMS);
+  const [activeTab, setActiveTab] = useState("overview");
+  const [learningMode, setLearningMode] = useState("intermediate");
+
+  const [training, setTraining] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const [tuning, setTuning] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState(null);
+  const [comparison, setComparison] = useState(null);
+  const [tuneResult, setTuneResult] = useState(null);
+
+  // Draggable 30 / 70 split state
+  const [leftWidth, setLeftWidth] = useState(310);
+  const [controlsOpen, setControlsOpen] = useState(true);
+  const [dragging, setDragging] = useState(false);
+  const splitRef = useRef(null);
+  const didAutoTrain = useRef(false);
+
+  const detectNumericCols = (sampleRows, cols, targetCol, grpCol) =>
+    cols.filter((c) => {
+      if (c === targetCol || c === grpCol) return false;
+      const nonEmpty = sampleRows.map((r) => r[c]).filter((v) => v !== null && v !== undefined && v !== "");
+      if (!nonEmpty.length) return false;
+      const numCount = nonEmpty.filter((v) => Number.isFinite(Number(v))).length;
+      return numCount / nonEmpty.length > 0.7;
+    });
+
+  // Check API health & load built-in dataset catalog
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [hRes, dRes] = await Promise.all([
+          fetch("/api/health"),
+          fetch("/api/datasets"),
+        ]);
+        if (!active) return;
+        if (hRes.ok) {
+          const h = await hRes.json();
+          setApiStatus({ online: true, version: h.version || "" });
+        }
+        if (dRes.ok) {
+          const d = await dRes.json();
+          setDatasets(d.datasets || []);
+        }
+      } catch {
+        if (active) setApiStatus({ online: false, version: "" });
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const loadBuiltinDataset = useCallback(async (id) => {
+    setError("");
+    try {
+      const res = await fetch(`/api/datasets/${id}`);
+      if (!res.ok) throw new Error("Failed to load dataset");
+      const data = await res.json();
+      const cols = data.rows.length ? Object.keys(data.rows[0]) : [];
+      const numCols = detectNumericCols(data.rows, cols, data.target, data.group_column || null);
+      setActiveDatasetId(id);
+      setDatasetName(data.name);
+      setRows(data.rows);
+      setColumns(cols);
+      setNumericColumns(numCols);
+      setTarget(data.target);
+      setGroupColumn(data.group_column || null);
+      setTaskType(data.task_type);
+      setSurfaceFeatures(numCols.slice(0, 2));
+      setResult(null);
+      setComparison(null);
+      setTuneResult(null);
+      return { data, numCols };
+    } catch (e) {
+      setError(e.message || "Could not load dataset.");
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (apiStatus.online && !rows.length) {
+      loadBuiltinDataset("customer_churn_medium");
+    }
+  }, [apiStatus.online, rows.length, loadBuiltinDataset]);
+
+  const buildPayload = useCallback(
+    (override = {}) => ({
+      rows,
+      target: override.target ?? target,
+      features: override.features ?? numericColumns,
+      task_type: override.task_type ?? taskType,
+      group_column: override.group_column ?? groupColumn,
+      surface_features: override.surface_features ?? surfaceFeatures,
+      params: override.params ?? params,
+      include_details: true,
+    }),
+    [rows, target, numericColumns, taskType, groupColumn, surfaceFeatures, params]
   );
-}
 
-function ChartTitle({ icon: Icon, title, subtitle }) {
-  return (
-    <div className="chart-title">
-      <div className="chart-icon">
-        <Icon size={15} />
-      </div>
-      <div>
-        <h3>{title}</h3>
-        <p>{subtitle}</p>
-      </div>
-    </div>
+  const handleTrain = useCallback(
+    async (override = {}) => {
+      if (!rows.length || !(override.features ?? numericColumns).length) return;
+      setTraining(true);
+      setError("");
+      try {
+        const res = await fetch("/api/train", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildPayload(override)),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Training failed.");
+        setResult(data);
+      } catch (e) {
+        setError(e.message || "Training failed.");
+      } finally {
+        setTraining(false);
+      }
+    },
+    [rows.length, numericColumns, buildPayload]
   );
-}
 
-function AnalysisPanels({
-  model,
-  treeLayout,
-  currentShap,
-  sampleIndex,
-  taskType,
-  comparison,
-  studyMode,
-  runModelStudy,
-  surfacePoints,
-}) {
-  const largestImpact = Math.max(
-    ...(currentShap?.values.map((value) => Math.abs(value.shap_value)) || [0]),
-    0.0001,
+  // Auto-train Iris once on first load so the dashboard is immediately alive
+  useEffect(() => {
+    if (apiStatus.online && rows.length && numericColumns.length && !didAutoTrain.current) {
+      didAutoTrain.current = true;
+      handleTrain();
+    }
+  }, [apiStatus.online, rows.length, numericColumns.length, handleTrain]);
+
+  const handleCompare = async () => {
+    setComparing(true);
+    setError("");
+    try {
+      const res = await fetch("/api/compare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildPayload()),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Comparison failed.");
+      setComparison(data);
+    } catch (e) {
+      setError(e.message || "Comparison failed.");
+    } finally {
+      setComparing(false);
+    }
+  };
+
+  const handleTune = async () => {
+    setTuning(true);
+    setError("");
+    try {
+      const res = await fetch("/api/tune", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          base: buildPayload(),
+          param_x: "num_leaves",
+          values_x: [7, 15, 31],
+          param_y: "learning_rate",
+          values_y: [0.03, 0.08, 0.15],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Tuning failed.");
+      setTuneResult(data);
+    } catch (e) {
+      setError(e.message || "Tuning failed.");
+    } finally {
+      setTuning(false);
+    }
+  };
+
+  const handleUploadCSV = (file) => {
+    Papa.parse(file, {
+      header: true,
+      dynamicTyping: true,
+      skipEmptyLines: true,
+      complete: (parsed) => {
+        const nullTokens = new Set(["", "na", "n/a", "null", "none", "nan"]);
+        const cleanRows = (parsed.data || []).slice(0, 5000).map((row) => {
+          const out = {};
+          Object.entries(row).forEach(([k, v]) => {
+            if (typeof v === "string" && nullTokens.has(v.trim().toLowerCase())) {
+              out[k] = null;
+            } else {
+              out[k] = v;
+            }
+          });
+          return out;
+        });
+        if (cleanRows.length < 6) {
+          setError("CSV needs at least 6 valid rows.");
+          return;
+        }
+        const cols = Object.keys(cleanRows[0]);
+        const defaultTarget = cols[cols.length - 1];
+        const numCols = detectNumericCols(cleanRows, cols, defaultTarget, null);
+        const targetVals = cleanRows.map((r) => r[defaultTarget]).filter((v) => v !== null && v !== undefined);
+        const uniqueCount = new Set(targetVals.map(String)).size;
+        const isNumTarget = targetVals.every((v) => Number.isFinite(Number(v)));
+        const inferredTask = isNumTarget && uniqueCount > 12 ? "regression" : "classification";
+
+        setActiveDatasetId("custom_csv");
+        setDatasetName(file.name.replace(/\.csv$/i, ""));
+        setRows(cleanRows);
+        setColumns(cols);
+        setNumericColumns(numCols);
+        setTarget(defaultTarget);
+        setGroupColumn(null);
+        setTaskType(inferredTask);
+        setSurfaceFeatures(numCols.slice(0, 2));
+        setResult(null);
+        setComparison(null);
+        setTuneResult(null);
+        setImputeNotice("");
+        setError("");
+      },
+      error: (err) => setError(`CSV parse error: ${err.message}`),
+    });
+  };
+
+  const isMissingCell = (v) =>
+    v === null || v === undefined || v === "" || (typeof v === "number" && Number.isNaN(v));
+
+  const missingCount = rows.reduce(
+    (sum, r) => sum + columns.reduce((cs, col) => cs + (isMissingCell(r[col]) ? 1 : 0), 0),
+    0
   );
+
+  const handleImpute = (strategy) => {
+    if (!rows.length) return;
+    const fillMap = {};
+    columns.forEach((col) => {
+      const vals = rows.map((r) => r[col]).filter((v) => !isMissingCell(v));
+      if (!vals.length) return;
+      if (numericColumns.includes(col)) {
+        const nums = vals.map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+        if (!nums.length) return;
+        if (strategy === "mean") fillMap[col] = Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4));
+        else if (strategy === "median") fillMap[col] = nums[Math.floor(nums.length / 2)];
+        else {
+          const counts = new Map();
+          nums.forEach((n) => counts.set(n, (counts.get(n) || 0) + 1));
+          fillMap[col] = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])[0][0];
+        }
+      } else {
+        const counts = new Map();
+        vals.forEach((v) => counts.set(String(v), (counts.get(String(v)) || 0) + 1));
+        fillMap[col] = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])[0][0];
+      }
+    });
+    let filled = 0;
+    const nextRows = rows.map((r) => {
+      const copy = { ...r };
+      columns.forEach((col) => {
+        if (isMissingCell(copy[col]) && fillMap[col] !== undefined) {
+          copy[col] = fillMap[col];
+          filled += 1;
+        }
+      });
+      return copy;
+    });
+    setRows(nextRows);
+    setImputeNotice(`Filled ${filled} missing cell${filled === 1 ? "" : "s"} using ${strategy.toUpperCase()} imputation.`);
+  };
+
+  const handleDownloadCSV = () => {
+    const csv = Papa.unparse(rows);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${datasetName.toLowerCase().replace(/\s+/g, "_")}_cleaned.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadJSON = () => {
+    if (!result) return;
+    const report = {
+      dataset: datasetName,
+      task_type: taskType,
+      learning_mode: learningMode,
+      params,
+      metrics: {
+        accuracy: result.accuracy,
+        f1: result.f1,
+        roc_auc: result.roc_auc,
+        log_loss: result.log_loss,
+        brier: result.brier,
+        r2: result.r2,
+        rmse: result.rmse,
+        mae: result.mae,
+        ndcg_5: result.ndcg_5,
+      },
+      trees: result.trees,
+      best_iteration: result.best_iteration,
+      training_time: result.training_time,
+    };
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${datasetName.toLowerCase().replace(/\s+/g, "_")}_lightgbm_report.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Drag handler for divider
+  useEffect(() => {
+    if (!dragging) return undefined;
+    const onMove = (e) => {
+      const rect = splitRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const w = Math.max(250, Math.min(520, e.clientX - rect.left));
+      setLeftWidth(w);
+    };
+    const onUp = () => setDragging(false);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [dragging]);
+
+  const primaryMetricLabel =
+    taskType === "classification" ? "Test Accuracy" : taskType === "ranking" ? "NDCG@5" : "Test R²";
+  const primaryMetricValue = result
+    ? taskType === "classification"
+      ? `${(result.accuracy * 100).toFixed(1)}%`
+      : taskType === "ranking"
+      ? result.ndcg_5.toFixed(3)
+      : result.r2.toFixed(3)
+    : "—";
+
+  const overlayPoints = rows
+    .slice(0, 180)
+    .map((r) => ({
+      x: Number(r[result?.surface?.x_feature]),
+      y: Number(r[result?.surface?.y_feature]),
+      label: String(r[target] ?? ""),
+    }))
+    .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+
   return (
-    <div className="analysis-grid">
-      <section
-        className="panel analysis-panel tree-panel"
-        id="tree-visualization"
-      >
-        <ChartTitle
-          icon={GitBranch}
-          title="Tree visualization"
-          subtitle={
-            model
-              ? `Tree 1 · ${model.trees} boosting rounds trained`
-              : "Train a model to inspect its first tree"
-          }
-        />
-        {treeLayout ? (
-          <div className="tree-scroll">
-            <svg
-              className="tree-svg"
-              width={treeLayout.width}
-              height={treeLayout.height}
-              viewBox={`0 0 ${treeLayout.width} ${treeLayout.height}`}
-              role="img"
-              aria-label="First LightGBM decision tree"
-            >
-              <g className="tree-edges">
-                {treeLayout.edges.map((edge) => (
-                  <line
-                    key={`${edge.from.id}-${edge.to.id}`}
-                    x1={edge.from.x}
-                    y1={edge.from.y + 16}
-                    x2={edge.to.x}
-                    y2={edge.to.y - 16}
-                  />
-                ))}
-              </g>
-              {treeLayout.nodes.map((node) => (
-                <g
-                  key={node.id}
-                  className={`tree-node ${node.leaf ? "leaf" : "split"}`}
-                  transform={`translate(${node.x}, ${node.y})`}
-                >
-                  <rect x="-49" y="-15" width="98" height="30" rx="4" />
-                  <text y="-1">
-                    {node.leaf
-                      ? `Leaf ${formatNumber(node.value, 2)}`
-                      : `${node.feature} ≤ ${formatNumber(node.threshold, 2)}`}
-                  </text>
-                  <text className="tree-samples" y="25">
-                    {node.samples} rows
-                  </text>
-                </g>
-              ))}
-            </svg>
+    <div className="lab-shell">
+      {/* Top Header */}
+      <header className="lab-header">
+        <div className="brand-cluster">
+          <button
+            type="button"
+            className="btn btn-icon btn-ghost"
+            onClick={() => setControlsOpen((o) => !o)}
+            title={controlsOpen ? "Collapse controls" : "Show controls"}
+            aria-label={controlsOpen ? "Collapse controls" : "Show controls"}
+          >
+            {controlsOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+          </button>
+          <div className="brand-mark">
+            <Zap size={18} strokeWidth={2.5} />
           </div>
-        ) : (
-          <div className="analysis-empty">
-            <GitBranch size={20} />
-            <span>Train a model to render its LightGBM split tree.</span>
-          </div>
-        )}
-      </section>
-
-      <section
-        className="panel analysis-panel shap-panel"
-        id="shap-explanation"
-      >
-        <ChartTitle
-          icon={Sparkles}
-          title="SHAP explanation"
-          subtitle={
-            model
-              ? `TreeSHAP · ${model.shap_class} · row ${sampleIndex + 1}`
-              : "Native LightGBM feature contributions"
-          }
-        />
-        {model?.shap_summary?.length ? (
-          <div className="shap-content">
-            <div className="shap-summary-list">
-              <div className="analysis-label">GLOBAL · MEAN ABSOLUTE SHAP</div>
-              {model.shap_summary.slice(0, 6).map((item) => (
-                <div className="shap-summary-row" key={item.feature}>
-                  <span>{item.feature}</span>
-                  <i>
-                    <b
-                      style={{
-                        width: `${(item.mean_abs_shap / model.shap_summary[0].mean_abs_shap) * 100}%`,
-                      }}
-                    />
-                  </i>
-                  <strong>{formatNumber(item.mean_abs_shap, 3)}</strong>
-                </div>
-              ))}
-            </div>
-            <div className="shap-row-impact">
-              <div className="analysis-label">
-                ROW CONTRIBUTIONS <span>lower score</span>
-                <span>higher score</span>
-              </div>
-              {currentShap ? (
-                currentShap.values
-                  .slice()
-                  .sort(
-                    (a, b) => Math.abs(b.shap_value) - Math.abs(a.shap_value),
-                  )
-                  .slice(0, 6)
-                  .map((item) => (
-                    <div className="shap-impact-row" key={item.feature}>
-                      <span>{item.feature}</span>
-                      <div className="shap-impact-track">
-                        <i
-                          className={
-                            item.shap_value < 0 ? "negative" : "positive"
-                          }
-                          style={{
-                            width: `${Math.min((Math.abs(item.shap_value) / largestImpact) * 48, 48)}%`,
-                          }}
-                        />
-                      </div>
-                      <b>{formatNumber(item.shap_value, 3)}</b>
-                    </div>
-                  ))
-              ) : (
-                <span className="analysis-note">
-                  This row has missing features and was omitted from SHAP.
-                </span>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="analysis-empty">
-            <Sparkles size={20} />
-            <span>Train a model to calculate TreeSHAP values.</span>
-          </div>
-        )}
-      </section>
-
-      <section
-        className="panel analysis-panel surface-panel"
-        id="decision-surface"
-      >
-        <ChartTitle
-          icon={Layers3}
-          title="3D decision surface"
-          subtitle={
-            model?.surface
-              ? `${model.surface.z_label} · model response`
-              : "Train with at least two numeric features"
-          }
-        />
-        {model?.surface ? (
-          <>
-            <Suspense
-              fallback={
-                <div className="surface-loading">Loading 3D surface...</div>
-              }
-            >
-              <DecisionSurface surface={model.surface} points={surfacePoints} />
-            </Suspense>
-            <div className="surface-labels">
-              <span>X · {model.surface.x_feature}</span>
-              <span>Y · {model.surface.y_feature}</span>
-              <span>Z · {model.surface.z_label}</span>
-            </div>
-          </>
-        ) : (
-          <div className="analysis-empty">
-            <Layers3 size={20} />
-            <span>A fitted model with two numeric features is required.</span>
-          </div>
-        )}
-      </section>
-
-      <section
-        className="panel analysis-panel comparison-panel"
-        id="model-comparison"
-      >
-        <div className="comparison-heading">
-          <ChartTitle
-            icon={GitCompareArrows}
-            title="Model comparison"
-            subtitle="Compare held-out results across LightGBM presets"
-          />
-          <div className="comparison-actions">
-            <button
-              className="button-secondary"
-              onClick={() => runModelStudy("compare")}
-              disabled={Boolean(studyMode)}
-            >
-              <GitCompareArrows size={14} />
-              {studyMode === "compare" ? "Comparing" : "Compare"}
-            </button>
-            <button
-              className="button-secondary"
-              onClick={() => runModelStudy("tune")}
-              disabled={Boolean(studyMode)}
-            >
-              <SlidersHorizontal size={14} />
-              {studyMode === "tune" ? "Tuning" : "Tune"}
-            </button>
+          <div>
+            <h1 className="brand-title">LightGBM Interactive Lab</h1>
+            <div className="brand-subtitle">Model Mind · High-Contrast ML Visualization Suite</div>
           </div>
         </div>
-        {comparison ? (
-          <>
-            <div className="comparison-best">
-              <Check size={14} />
-              <span>Best on held-out {comparison.selection_metric}:</span>
-              <strong>{comparison.best_model}</strong>
-              <i>{comparison.evaluated} presets</i>
-            </div>
-            <div className="comparison-table-wrap">
-              <table className="comparison-table">
-                <thead>
-                  <tr>
-                    <th>Preset</th>
-                    <th>{taskType === "Classification" ? "Accuracy" : "R²"}</th>
-                    <th>
-                      {taskType === "Classification" ? "Log loss" : "RMSE"}
-                    </th>
-                    <th>Trees</th>
-                    <th>Time</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {comparison.models.map((item) => (
-                    <tr
-                      key={item.variant}
-                      className={
-                        item.variant === comparison.best_model ? "best-row" : ""
-                      }
-                    >
-                      <td>{item.variant}</td>
-                      <td>
-                        {formatNumber(
-                          taskType === "Classification"
-                            ? item.accuracy
-                            : item.r2,
-                          3,
-                        )}
-                      </td>
-                      <td>
-                        {formatNumber(
-                          taskType === "Classification"
-                            ? item.log_loss
-                            : item.rmse,
-                          3,
-                        )}
-                      </td>
-                      <td>{item.trees}</td>
-                      <td>{formatNumber(item.training_time, 2)}s</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : (
-          <div className="analysis-empty comparison-empty">
-            <GitCompareArrows size={20} />
-            <span>
-              Run a comparison or tune search to evaluate four presets on the
-              same split.
-            </span>
+
+        <div className="header-meta">
+          <span className="badge badge-blue">{datasetName}</span>
+          <span className="badge badge-purple">{taskType.toUpperCase()}</span>
+          <span className="badge badge-amber">{params.boosting_mode.toUpperCase()}</span>
+          <span className={`badge ${apiStatus.online ? "badge-green" : "badge-red"}`}>
+            <span className={`status-dot ${apiStatus.online ? "online" : "offline"}`} />
+            {apiStatus.online ? `LightGBM ${apiStatus.version}` : "API Offline"}
+          </span>
+        </div>
+
+        <div className="header-actions">
+          <div className="segmented" style={{ width: 220 }} title="Learning mode">
+            {["beginner", "intermediate", "advanced"].map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`segmented-btn ${learningMode === m ? "active" : ""}`}
+                onClick={() => setLearningMode(m)}
+                style={{ textTransform: "capitalize" }}
+              >
+                {m.slice(0, 5)}
+              </button>
+            ))}
           </div>
+          {result && (
+            <button className="btn btn-sm" onClick={handleDownloadJSON} title="Export JSON Report">
+              <Download size={13} /> JSON
+            </button>
+          )}
+          <button
+            className="btn btn-primary btn-sm"
+            onClick={async () => {
+              await handleTrain();
+              handleCompare();
+            }}
+            disabled={training || !apiStatus.online}
+          >
+            {training ? <span className="spinner" /> : <Play size={13} />}
+            Train & Compare
+          </button>
+        </div>
+      </header>
+
+      {/* Main Draggable 30 / 70 Split */}
+      <div className="workspace-split" ref={splitRef}>
+        {controlsOpen && (
+          <>
+            <aside className="left-controls-pane" style={{ width: leftWidth }}>
+              <ControlsPanel
+                datasets={datasets}
+                activeDatasetId={activeDatasetId}
+                onSelectDataset={loadBuiltinDataset}
+                onUploadCSV={handleUploadCSV}
+                taskType={taskType}
+                onTaskTypeChange={(t) => {
+                  setTaskType(t);
+                  setResult(null);
+                }}
+                params={params}
+                onParamChange={(k, v) => setParams((prev) => ({ ...prev, [k]: v }))}
+                onResetParams={() => setParams(DEFAULT_PARAMS)}
+                onTrain={() => handleTrain()}
+                training={training}
+                apiOnline={apiStatus.online}
+              />
+            </aside>
+            <div
+              className={`split-divider ${dragging ? "dragging" : ""}`}
+              onMouseDown={() => setDragging(true)}
+              title="Drag to resize controls panel"
+            />
+          </>
         )}
-      </section>
+
+        <main className="right-results-pane">
+          {/* Navigation Tabs */}
+          <nav className="tabs-bar" aria-label="Lab modules">
+            {TABS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className={`tab-btn ${activeTab === id ? "active" : ""}`}
+                onClick={() => setActiveTab(id)}
+              >
+                <Icon size={14} />
+                {label}
+              </button>
+            ))}
+          </nav>
+
+          {/* Scrollable Results Content */}
+          <div className="results-scroll">
+            {error && (
+              <div className="callout callout-error">
+                <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {result?.warnings?.map((w, i) => (
+              <div key={i} className="callout callout-warn">
+                <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>{w}</span>
+              </div>
+            ))}
+
+            {missingCount > 0 && (
+              <div className="callout callout-warn" style={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                <span>
+                  <strong>{missingCount} missing value{missingCount === 1 ? "" : "s"} detected</strong> in <strong>{datasetName}</strong>. LightGBM can handle NaNs natively, or fill them right now:
+                </span>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <button className="btn btn-sm" onClick={() => handleImpute("mean")}>Fill Mean</button>
+                  <button className="btn btn-sm" onClick={() => handleImpute("median")}>Fill Median</button>
+                  <button className="btn btn-sm" onClick={() => handleImpute("mode")}>Fill Mode</button>
+                  <a className="btn btn-sm" href="/customer_churn_medium.csv" download>Sample CSV</a>
+                </div>
+              </div>
+            )}
+
+            {imputeNotice && missingCount === 0 && (
+              <div className="callout callout-success" style={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                <span>{imputeNotice}</span>
+                <button className="btn btn-sm" onClick={handleDownloadCSV}>Download Cleaned CSV</button>
+              </div>
+            )}
+
+            {learningMode === "beginner" && (
+              <div className="callout callout-info">
+                <span>
+                  <strong>Guided Beginner Tip:</strong> Start with the <strong>Mathematics</strong> tab to watch one tree split step-by-step, then explore <strong>1D / 2D / 3D</strong> to see how LightGBM draws axis-aligned regions.
+                </span>
+              </div>
+            )}
+
+            {activeTab === "overview" && (
+              <>
+                <div className="kpi-grid">
+                  <div className="kpi-card">
+                    <span className="kpi-label">{primaryMetricLabel}</span>
+                    <span className="kpi-value" style={{ color: "#2563EB" }}>{primaryMetricValue}</span>
+                    <span className="kpi-sub">Held-out test split</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="kpi-label">{taskType === "classification" ? "Log Loss" : "RMSE"}</span>
+                    <span className="kpi-value">
+                      {result ? (taskType === "classification" ? result.log_loss.toFixed(3) : (result.rmse ?? 0).toFixed(3)) : "—"}
+                    </span>
+                    <span className="kpi-sub">Lower is better</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="kpi-label">Trees Built</span>
+                    <span className="kpi-value">{result ? result.trees : "—"}</span>
+                    <span className="kpi-sub">Best iter: {result?.best_iteration ?? "—"}</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="kpi-label">Training Time</span>
+                    <span className="kpi-value">{result ? `${(result.training_time * 1000).toFixed(0)}ms` : "—"}</span>
+                    <span className="kpi-sub">{result?.samples ?? rows.length} total rows</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="kpi-label">Features</span>
+                    <span className="kpi-value">{numericColumns.length}</span>
+                    <span className="kpi-sub">Mode: {params.boosting_mode.toUpperCase()}</span>
+                  </div>
+                </div>
+
+                {/* Hero Overview Card: Live 3D Decision Surface */}
+                <div className="card">
+                  <div className="card-header">
+                    <div>
+                      <h2 className="card-title">Live 3D Response Surface & Feature Space</h2>
+                      <p className="card-desc">
+                        Interactive LightGBM decision surface with labeled X/Y/Z axes. Switch tabs above to explore Mathematics, Internals, 1D/2D/3D Geometry, Trees, Evaluation, Explainability, and Hyperparameter Tuning.
+                      </p>
+                    </div>
+                    <button className="btn btn-sm" onClick={() => setActiveTab("geometry")}>
+                      Open Full 1D/2D/3D Explorer →
+                    </button>
+                  </div>
+                  <DecisionSurface surface={result?.surface} points={overlayPoints} height={410} />
+                </div>
+
+                {/* Quick Jump Module Cards */}
+                <div className="grid-3">
+                  <div className="card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("math")}>
+                    <h3 className="card-title"><Calculator size={16} color="#2563EB" /> Math Walkthrough</h3>
+                    <p className="card-desc">Interactive 4-sample L2 regression animation with gradients, Hessians, and live split gain.</p>
+                  </div>
+                  <div className="card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("internals")}>
+                    <h3 className="card-title"><Cpu size={16} color="#7C3AED" /> Algorithm Internals</h3>
+                    <p className="card-desc">Histograms, subtraction trick, leaf-wise vs depth-wise growth, GOSS & EFB matrices.</p>
+                  </div>
+                  <div className="card" style={{ cursor: "pointer" }} onClick={() => setActiveTab("evaluation")}>
+                    <h3 className="card-title"><CheckCircle2 size={16} color="#059669" /> Evaluation Suite</h3>
+                    <p className="card-desc">Confusion matrix, ROC/PR curves, live threshold explorer, calibration & residuals.</p>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {activeTab === "dataset" && (
+              <DatasetView
+                rows={rows}
+                columns={columns}
+                numericColumns={numericColumns}
+                target={target}
+                onTargetChange={(t) => {
+                  setTarget(t);
+                  setNumericColumns(detectNumericCols(rows, columns, t, groupColumn));
+                }}
+                onImpute={handleImpute}
+                onDownloadCSV={handleDownloadCSV}
+                result={result}
+              />
+            )}
+
+            {activeTab === "math" && <MathLabView />}
+
+            {activeTab === "internals" && <InternalsView />}
+
+            {activeTab === "geometry" && (
+              <GeometryView
+                result={result}
+                rows={rows}
+                target={target}
+                numericColumns={numericColumns}
+                surfaceFeatures={surfaceFeatures}
+                onSurfaceFeaturesChange={(sf) => {
+                  setSurfaceFeatures(sf);
+                  handleTrain({ surface_features: sf });
+                }}
+              />
+            )}
+
+            {activeTab === "trees" && <TreeTrainingView result={result} />}
+
+            {activeTab === "evaluation" && <EvaluationView result={result} />}
+
+            {activeTab === "explain" && <ExplainView result={result} />}
+
+            {activeTab === "compare" && (
+              <CompareTuneView
+                comparison={comparison}
+                comparing={comparing}
+                onRunCompare={handleCompare}
+                tuneResult={tuneResult}
+                tuning={tuning}
+                onRunTune={handleTune}
+                taskType={taskType}
+              />
+            )}
+          </div>
+        </main>
+      </div>
     </div>
   );
 }
-
-export default App;
