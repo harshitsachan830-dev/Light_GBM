@@ -30,6 +30,9 @@ import CompareTuneView from "./components/CompareTuneView";
 import DecisionSurface from "./DecisionSurface";
 import "./App.css";
 
+const API_BASE = (import.meta.env.VITE_API_BASE || "").replace(/\/$/, "");
+const apiFetch = (path, options) => fetch(`${API_BASE}${path}`, options);
+
 const DEFAULT_PARAMS = {
   boosting_mode: "gbdt",
   n_estimators: 100,
@@ -117,8 +120,8 @@ export default function App() {
     (async () => {
       try {
         const [hRes, dRes] = await Promise.all([
-          fetch("/api/health"),
-          fetch("/api/datasets"),
+          apiFetch("/api/health"),
+          apiFetch("/api/datasets"),
         ]);
         if (!active) return;
         if (!hRes.ok || !dRes.ok) throw new Error("The model API did not respond successfully.");
@@ -162,7 +165,7 @@ export default function App() {
   const loadBuiltinDataset = useCallback(async (id) => {
     setError("");
     try {
-      const res = await fetch(`/api/datasets/${id}`);
+      const res = await apiFetch(`/api/datasets/${id}`);
       if (!res.ok) throw new Error("Failed to load dataset");
       const data = await res.json();
       const cols = data.rows.length ? Object.keys(data.rows[0]) : [];
@@ -212,7 +215,7 @@ export default function App() {
       setTraining(true);
       setError("");
       try {
-        const res = await fetch("/api/train", {
+        const res = await apiFetch("/api/train", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(buildPayload(override)),
@@ -241,7 +244,7 @@ export default function App() {
     setComparing(true);
     setError("");
     try {
-      const res = await fetch("/api/compare", {
+      const res = await apiFetch("/api/compare", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(buildPayload()),
@@ -260,7 +263,7 @@ export default function App() {
     setTuning(true);
     setError("");
     try {
-      const res = await fetch("/api/tune", {
+      const res = await apiFetch("/api/tune", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

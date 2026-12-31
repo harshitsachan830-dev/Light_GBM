@@ -50,7 +50,9 @@ The built-in **Customer Churn (Medium)** dataset is stored at `public/customer_c
 
 ## Deploy to Render
 
-The included `render.yaml` and `Dockerfile` deploy the Vite dashboard and LightGBM API in one service, so `/api` requests use the same origin and need no separate CORS or API URL setup. In Render, create a new Blueprint from this Git repository and apply the `lightgbm-viz-fullstack` service. Render builds the frontend and Python API into one container and checks `/api/health` before routing traffic.
+This repository is connected to two existing Render services: the `lightgbm-api` Python Web Service and the `lightgbm-viz` Static Site. The dashboard reads `VITE_API_BASE` at build time, so the frontend can call the API across the two services. The API already allows the dashboard origin in CORS.
+
+For the `lightgbm-viz` Static Site, set the build command to `npm ci && VITE_API_BASE=https://lightgbm-api-z3g3.onrender.com npm run build` and the publish directory to `dist`. Keep the API service build command as `pip install -r requirements.txt` and start command as `uvicorn api.main:app --host 0.0.0.0 --port $PORT`. Deploy both services from the `main` branch.
 
 ## CSV notes
 
