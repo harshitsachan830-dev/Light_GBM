@@ -44,7 +44,13 @@ Use Python 3.10 or newer and Node.js 20.19+ or 22.12+.
 
 5. Open the local URL printed by Vite (normally `http://localhost:5173`). The Vite development server proxies `/api` calls to the Python API on port 8000.
 
-The dashboard and CSV parsing run in the browser. Training data is sent only to the local API at `127.0.0.1:8000`; no hosted model service is used. If the API is not running, CSV exploration and cleaning still work, while training reports that the API is offline.
+The dashboard and CSV parsing run in the browser. Locally, training data is sent to the API at `127.0.0.1:8000`; in the Render deployment it is sent to the same-origin API hosted with the dashboard. If the API is not running, the bundled sample and CSV exploration still work, while model training is unavailable.
+
+The built-in **Customer Churn (Medium)** dataset is stored at `public/customer_churn_medium.csv` and contains 1,000 rows, eight numeric features, a binary `churn` target, and missing feature values. The browser loads this CSV as a fallback when the API is offline; model training, comparison, and tuning still need the API.
+
+## Deploy to Render
+
+The included `render.yaml` and `Dockerfile` deploy the Vite dashboard and LightGBM API in one service, so `/api` requests use the same origin and need no separate CORS or API URL setup. In Render, create a new Blueprint from this Git repository and apply the `lightgbm-viz-fullstack` service. Render builds the frontend and Python API into one container and checks `/api/health` before routing traffic.
 
 ## CSV notes
 

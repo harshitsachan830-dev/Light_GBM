@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import math
 import time
+from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sklearn.datasets import (
     load_breast_cancer,
@@ -62,6 +64,10 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
+
+# Render builds the frontend into the same container, so the dashboard and API
+# share an origin. Local development still uses Vite's /api proxy.
+FRONTEND_DIST = Path(__file__).resolve().parents[1] / "dist"
 
 
 # ---------------------------------------------------------------------------
@@ -192,50 +198,18 @@ def _build_builtin_datasets() -> dict[str, dict[str, Any]]:
             rank_rows.append({"query_id": qid, "bm25_score": BM25, "click_rate": clicks, "freshness": freshness, "relevance": rel})
     rank_df = pd.DataFrame(rank_rows)
 
-    # 11. Medium-Level Customer Churn CSV (600 rows, 8 features + realistic missing values)
-    n_churn = 600
-    age = rng.integers(20, 68, size=n_churn).astype(float)
-    tenure = rng.integers(1, 72, size=n_churn).astype(float)
-    monthly = np.round(rng.uniform(25, 130, size=n_churn), 2)
-    total_spend = np.round(tenure * monthly * rng.uniform(0.85, 1.15, size=n_churn), 2)
-    tickets = rng.poisson(2.2, size=n_churn).astype(float)
-    usage_hrs = np.round(np.clip(rng.normal(18, 7, size=n_churn), 1, 45), 1)
-    satisfaction = np.round(np.clip(rng.normal(3.3, 1.0, size=n_churn), 1, 5), 2)
-    late_payments = rng.poisson(0.9, size=n_churn).astype(float)
-    logit = (
-        -0.4
-        + 0.025 * monthly
-        - 0.045 * tenure
-        + 0.42 * tickets
-        - 0.75 * satisfaction
-        + 0.48 * late_payments
-        - 0.05 * usage_hrs
-    )
-    prob = 1.0 / (1.0 + np.exp(-logit))
-    churn_label = np.where(rng.random(n_churn) < prob, "Yes", "No")
-    churn_df = pd.DataFrame({
-        "age": age,
-        "tenure_months": tenure,
-        "monthly_charges": monthly,
-        "total_spend": total_spend,
-        "support_tickets": tickets,
-        "usage_hours": usage_hrs,
-        "satisfaction_score": satisfaction,
-        "late_payments": late_payments,
-        "churn": churn_label,
-    })
-    for ci, col in enumerate(["tenure_months", "monthly_charges", "satisfaction_score", "usage_hours"]):
-        m = rng.random(n_churn) < (0.05 + (ci % 2) * 0.03)
-        churn_df.loc[m, col] = np.nan
+    # The checked-in medium dataset is the single source for the dashboard demo.
+    churn_path = Path(__file__).resolve().parents[1] / "public" / "customer_churn_medium.csv"
+    churn_df = pd.read_csv(churn_path)
 
     def _clean(df: pd.DataFrame) -> list[dict[str, Any]]:
-        return df.replace({np.nan: None}).to_dict(orient="records")
+        return df.astype(object).where(pd.notna(df), None).to_dict(orient="records")
 
     return {
         "customer_churn_medium": {
             "id": "customer_churn_medium",
-            "name": "Customer Churn (Medium, 600 rows + Missing)",
-            "description": "Medium-level realistic telecom churn CSV with 8 numeric features and ~6% missing values ready for imputation.",
+            "name": "Customer Churn (Medium, 1,000 rows)",
+            "description": "A reproducible telecom churn dataset with eight numeric predictors, a binary target, and realistic missing values for imputation and model exploration.",
             "task_type": "classification",
             "target": "churn",
             "features": [
@@ -1195,3 +1169,7 @@ def tune(request: TuneRequest) -> dict[str, Any]:
         "grid": grid_results,
         "best": best,
     }
+
+
+if FRONTEND_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="dashboard")

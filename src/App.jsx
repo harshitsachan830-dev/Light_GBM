@@ -121,16 +121,39 @@ export default function App() {
           fetch("/api/datasets"),
         ]);
         if (!active) return;
-        if (hRes.ok) {
-          const h = await hRes.json();
-          setApiStatus({ online: true, version: h.version || "" });
-        }
-        if (dRes.ok) {
-          const d = await dRes.json();
-          setDatasets(d.datasets || []);
-        }
+        if (!hRes.ok || !dRes.ok) throw new Error("The model API did not respond successfully.");
+        const [h, d] = await Promise.all([hRes.json(), dRes.json()]);
+        setApiStatus({ online: true, version: h.version || "" });
+        setDatasets(d.datasets || []);
       } catch {
-        if (active) setApiStatus({ online: false, version: "" });
+        if (!active) return;
+        setApiStatus({ online: false, version: "" });
+        try {
+          const csvRes = await fetch("/customer_churn_medium.csv");
+          if (!csvRes.ok) throw new Error("The bundled sample CSV could not be loaded.");
+          const parsed = Papa.parse(await csvRes.text(), { header: true, dynamicTyping: true, skipEmptyLines: true });
+          const nullTokens = new Set(["", "na", "n/a", "null", "none", "nan"]);
+          const sampleRows = parsed.data.map((row) => Object.fromEntries(
+            Object.entries(row).map(([key, value]) => [
+              key,
+              typeof value === "string" && nullTokens.has(value.trim().toLowerCase()) ? null : value,
+            ])
+          ));
+          if (!active) return;
+          const cols = Object.keys(sampleRows[0] || {});
+          const numCols = detectNumericCols(sampleRows, cols, "churn", null);
+          setActiveDatasetId("customer_churn_medium");
+          setDatasetName("Customer Churn (Medium, 1,000 rows)");
+          setRows(sampleRows);
+          setColumns(cols);
+          setNumericColumns(numCols);
+          setTarget("churn");
+          setGroupColumn(null);
+          setTaskType("classification");
+          setSurfaceFeatures(numCols.slice(0, 2));
+        } catch (fallbackError) {
+          if (active) setError(fallbackError.message || "Could not load the bundled sample dataset.");
+        }
       }
     })();
     return () => { active = false; };
